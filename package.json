@@ -1,0 +1,26 @@
+{
+  "name": "example-node-drain-orchestrator-ts",
+  "version": "1.0.0",
+  "description": "Durable Kubernetes node drain orchestrator with crash recovery and human-in-the-loop support",
+  "type": "module",
+  "scripts": {
+    "worker": "tsx src/worker.ts",
+    "gateway": "tsx src/gateway.ts",
+    "dev": "concurrently \"npm run worker\" \"npm run gateway\"",
+    "setup": "./scripts/setup-cluster.sh",
+    "deploy": "./scripts/deploy-workloads.sh",
+    "cleanup": "./scripts/cleanup.sh"
+  },
+  "dependencies": {
+    "@kubernetes/client-node": "^0.21.0",
+    "@resonatehq/sdk": "^0.9.6",
+    "express": "^4.21.0"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^20.10.0",
+    "concurrently": "^8.2.2",
+    "tsx": "^4.19.0",
+    "typescript": "^5.3.3"
+  }
+}
