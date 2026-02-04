@@ -196,18 +196,20 @@ curl http://localhost:3000/status
 4. Copy the promise ID from the logs
 5. Make a decision using the promise ID:
    ```bash
-   # Skip this node
+   # Skip this node (move to next)
    curl -X POST http://localhost:3000/skip/<promise-id>
 
-   # Or force drain (bypasses PDB)
+   # Force drain (bypasses PDB, force-deletes pods)
    curl -X POST http://localhost:3000/force/<promise-id>
 
-   # Or abort the operation
+   # Abort the operation (stops everything)
    curl -X POST http://localhost:3000/abort/<promise-id>
 
-   # Or retry the drain
+   # Retry the drain (same options - only helps if you manually fixed something)
    curl -X POST http://localhost:3000/retry/<promise-id>
    ```
+
+**Recommendation for demo:** Use `force` to show bypassing PDB protection, or `skip` to show moving past a problematic node.
 
 ### Timeout Handling
 

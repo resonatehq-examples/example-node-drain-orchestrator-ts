@@ -58,9 +58,7 @@ app.get("/status/:operationId?", async (req, res) => {
     if (!operationId) {
       res.json({
         status: "idle",
-        completedNodes: [],
-        pendingNodes: [],
-        results: [],
+        message: "No active drain operation",
       } as StatusResponse);
       return;
     }
@@ -72,9 +70,7 @@ app.get("/status/:operationId?", async (req, res) => {
       res.json({
         status: "idle",
         operationId: operationId,
-        completedNodes: [],
-        pendingNodes: [],
-        results: [],
+        message: "Operation not found",
       } as StatusResponse);
       return;
     }
@@ -105,11 +101,23 @@ app.get("/status/:operationId?", async (req, res) => {
       status = "in_progress";
     }
 
+    // If still in progress, return minimal status
+    if (!isCompleted) {
+      res.json({
+        operationId: operationId,
+        status: "in_progress",
+        startedAt: new Date((promise as any).createdOn || 0).toISOString(),
+        message: "Workflow running. Check back when completed for detailed results.",
+      });
+      return;
+    }
+
+    // Completed - return full details
     res.json({
       operationId: operationId,
       status,
       startedAt: result?.startedAt || new Date((promise as any).createdOn || 0).toISOString(),
-      completedAt: result?.completedAt || (isCompleted ? new Date((promise as any).completedOn || Date.now()).toISOString() : undefined),
+      completedAt: result?.completedAt || new Date((promise as any).completedOn || Date.now()).toISOString(),
       completedNodes: result?.nodes?.filter((n: any) => n.success).map((n: any) => n.node) || [],
       pendingNodes: result?.nodes?.filter((n: any) => !n.success).map((n: any) => n.node) || [],
       results: result?.nodes || [],

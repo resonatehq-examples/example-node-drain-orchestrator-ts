@@ -89,10 +89,13 @@ export interface StatusResponse {
   operationId?: string;
   status: "idle" | "in_progress" | "blocked" | "completed" | "failed";
   currentNode?: string;
-  completedNodes: string[];
-  pendingNodes: string[];
+  completedNodes?: string[];
+  pendingNodes?: string[];
   blockingPromiseId?: string;
-  results: NodeDrainResult[];
+  results?: NodeDrainResult[];
+  message?: string;
+  startedAt?: string;
+  completedAt?: string;
 }
 
 /** Gateway start drain request */
