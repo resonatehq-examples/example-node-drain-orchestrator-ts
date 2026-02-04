@@ -90,7 +90,7 @@ function* drainAllNodes(ctx: Context, operationId: string, options: DrainOptions
 │                      │    │                      │
 │  • drainAllNodes()   │    │  GET /status         │
 │  • drainNode()       │    │  POST /drain         │
-│  • evictPod()        │    │  POST /skip/:node    │
+│  • evictPod()        │    │  POST /skip/:id      │
 └──────────────────────┘    └──────────────────────┘
             │
             ▼
