@@ -17,11 +17,20 @@ const coreApi = kc.makeApiClient(k8s.CoreV1Api);
 export async function getWorkerNodes(): Promise<NodeInfo[]> {
   const response = await coreApi.listNode();
   
-  if (!response || !response.items) {
+  console.log("[k8s] Response type:", typeof response);
+  console.log("[k8s] Response keys:", Object.keys(response || {}));
+  console.log("[k8s] Has .body?", !!response?.body);
+  console.log("[k8s] Has .items?", !!response?.items);
+  console.log("[k8s] Has .body.items?", !!(response as any)?.body?.items);
+  
+  // Try both .items and .body.items (API version difference)
+  const items = response?.items || (response as any)?.body?.items;
+  
+  if (!items) {
     throw new Error("Failed to list nodes: API returned no items");
   }
   
-  const nodes = response.items;
+  const nodes = items;
 
   return nodes
     .filter((node) => {
@@ -51,9 +60,17 @@ export async function getNodesBySelector(
     .map(([k, v]) => `${k}=${v}`)
     .join(",");
 
-  const response = await coreApi.listNode({ labelSelector });
+  const response = await coreApi.listNode(
+    undefined, // pretty
+    undefined, // allowWatchBookmarks
+    undefined, // _continue
+    undefined, // fieldSelector
+    labelSelector
+  );
 
-  return response.items.map((node) => {
+  const items = (response as any)?.body?.items || response?.items || [];
+  
+  return items.map((node: any) => {
     const labels = node.metadata?.labels || {};
     const isControlPlane =
       labels["node-role.kubernetes.io/control-plane"] !== undefined ||
@@ -75,17 +92,22 @@ export async function getNodesBySelector(
 export async function cordonNode(nodeName: string): Promise<void> {
   console.log(`[K8s] Cordoning node: ${nodeName}`);
 
-  await coreApi.patchNode({
-    name: nodeName,
-    body: {
+  await coreApi.patchNode(
+    nodeName,
+    {
       spec: {
         unschedulable: true,
       },
     },
-    options: {
+    undefined, // pretty
+    undefined, // dryRun
+    undefined, // fieldManager
+    undefined, // fieldValidation
+    undefined, // force
+    {
       headers: { "Content-Type": "application/strategic-merge-patch+json" },
-    },
-  });
+    }
+  );
 
   console.log(`[K8s] Node ${nodeName} cordoned`);
 }
@@ -96,17 +118,22 @@ export async function cordonNode(nodeName: string): Promise<void> {
 export async function uncordonNode(nodeName: string): Promise<void> {
   console.log(`[K8s] Uncordoning node: ${nodeName}`);
 
-  await coreApi.patchNode({
-    name: nodeName,
-    body: {
+  await coreApi.patchNode(
+    nodeName,
+    {
       spec: {
         unschedulable: false,
       },
     },
-    options: {
+    undefined, // pretty
+    undefined, // dryRun
+    undefined, // fieldManager
+    undefined, // fieldValidation
+    undefined, // force
+    {
       headers: { "Content-Type": "application/strategic-merge-patch+json" },
-    },
-  });
+    }
+  );
 
   console.log(`[K8s] Node ${nodeName} uncordoned`);
 }
@@ -118,13 +145,16 @@ export async function getPodsOnNode(
   nodeName: string,
   ignoreDaemonSets: boolean = true
 ): Promise<PodInfo[]> {
-  const response = await coreApi.listPodForAllNamespaces({
-    fieldSelector: `spec.nodeName=${nodeName}`,
-  });
+  const response = await coreApi.listPodForAllNamespaces(
+    undefined, // allowWatchBookmarks
+    undefined, // _continue
+    `spec.nodeName=${nodeName}` // fieldSelector
+  );
 
+  const items = (response as any)?.body?.items || response?.items || [];
   const pods: PodInfo[] = [];
 
-  for (const pod of response.items) {
+  for (const pod of items) {
     // Skip mirror pods (static pods managed by kubelet)
     if (pod.metadata?.annotations?.["kubernetes.io/config.mirror"]) {
       continue;
@@ -178,11 +208,7 @@ export async function evictPod(
       },
     };
 
-    await coreApi.createNamespacedPodEviction({
-      name: podName,
-      namespace: namespace,
-      body: eviction,
-    });
+    await coreApi.createNamespacedPodEviction(podName, namespace, eviction);
 
     console.log(`[K8s] Pod ${namespace}/${podName} evicted`);
     return { success: true };
@@ -226,7 +252,7 @@ export async function waitForPodDeletion(
 
   while (Date.now() - startTime < timeoutMs) {
     try {
-      await coreApi.readNamespacedPod({ name: podName, namespace });
+      await coreApi.readNamespacedPod(podName, namespace);
       // Pod still exists, wait and retry
       await sleep(1000);
     } catch (error: unknown) {
@@ -284,11 +310,13 @@ export async function deletePod(
 ): Promise<void> {
   console.log(`[K8s] Force deleting pod: ${namespace}/${podName}`);
 
-  await coreApi.deleteNamespacedPod({
-    name: podName,
-    namespace: namespace,
-    gracePeriodSeconds,
-  });
+  await coreApi.deleteNamespacedPod(
+    podName,
+    namespace,
+    undefined, // pretty
+    undefined, // dryRun
+    gracePeriodSeconds
+  );
 
   console.log(`[K8s] Pod ${namespace}/${podName} deleted`);
 }
@@ -302,8 +330,8 @@ export async function getNodeStatus(nodeName: string): Promise<{
   ready: boolean;
 }> {
   try {
-    const response = await coreApi.readNode({ name: nodeName });
-    const node = response;
+    const response = await coreApi.readNode(nodeName);
+    const node = response?.body || response;
 
     const conditions = node.status?.conditions || [];
     const readyCondition = conditions.find((c) => c.type === "Ready");
