@@ -1,4 +1,4 @@
-![Node Drain Orchestrator Banner](./assets/node-drain-banner.svg)
+![Node Drain Orchestrator Banner](./assets/node-draining-banner.png)
 
 # Kubernetes Node drain orchestrator
 
