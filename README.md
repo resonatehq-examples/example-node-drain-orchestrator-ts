@@ -1,12 +1,10 @@
 ![Node Drain Orchestrator Banner](./assets/node-drain-banner.svg)
 
-# Node Drain Orchestrator
+# Kubernetes Node drain orchestrator
 
 **Durable Kubernetes node draining with crash recovery and human-in-the-loop**
 
 Resonate TypeScript SDK Example
-
----
 
 ## What This Demonstrates
 
@@ -14,8 +12,6 @@ Resonate TypeScript SDK Example
 - **Checkpointed progress**: Each node drain is a durable checkpoint
 - **Human-in-the-loop**: When a PDB blocks eviction, the workflow pauses for human decision
 - **PDB-aware eviction**: Respects Pod Disruption Budgets by default
-
----
 
 ## The Problem
 
@@ -35,13 +31,12 @@ error when evicting pods...
 ```
 
 The drain operation fails partway through. You've lost track of:
+
 - Which pods were successfully evicted
 - Whether the node is safe to take offline
 - What to do about the PDB violation
 
 Traditional solutions involve complex state machines, database tables, or manual runbooks. None of them survive a crash.
-
----
 
 ## The Solution
 
@@ -52,11 +47,15 @@ With Resonate, the drain orchestrator is a simple workflow that:
 3. **Resumes automatically** - restart the worker and it picks up where it left off
 
 ```typescript
-function* drainAllNodes(ctx: Context, operationId: string, options: DrainOptions) {
-  const nodes = yield* ctx.run(getWorkerNodes);  // Checkpointed
+function* drainAllNodes(
+  ctx: Context,
+  operationId: string,
+  options: DrainOptions,
+) {
+  const nodes = yield* ctx.run(getWorkerNodes); // Checkpointed
 
   for (const node of nodes) {
-    const result = yield* ctx.run(drainSingleNode, node, options);  // Checkpointed
+    const result = yield* ctx.run(drainSingleNode, node, options); // Checkpointed
 
     if (!result.success) {
       // Create blocking promise - workflow pauses here
@@ -70,8 +69,6 @@ function* drainAllNodes(ctx: Context, operationId: string, options: DrainOptions
   }
 }
 ```
-
----
 
 ## Architecture
 
@@ -103,8 +100,6 @@ function* drainAllNodes(ctx: Context, operationId: string, options: DrainOptions
 └──────────────────────────────────────────────────────────┘
 ```
 
----
-
 ## Prerequisites
 
 - [Node.js](https://nodejs.org/) 18+
@@ -112,9 +107,7 @@ function* drainAllNodes(ctx: Context, operationId: string, options: DrainOptions
 - [kubectl](https://kubernetes.io/docs/tasks/tools/)
 - [Resonate CLI](https://docs.resonatehq.io/get-started/quickstart)
 
----
-
-## Quick Start
+## How to run
 
 ### 1. Clone and install
 
@@ -139,6 +132,7 @@ This creates a 3-node cluster (1 control plane + 2 workers).
 ```
 
 This deploys:
+
 - `simple-app`: 4 pods, no PDB, quick termination
 - `pdb-protected-app`: 3 pods with PDB (allows 1 unavailable)
 - `critical-app`: 2 pods with blocking PDB (allows 0 unavailable)
@@ -173,8 +167,6 @@ curl -X POST http://localhost:3000/drain
 curl http://localhost:3000/status
 ```
 
----
-
 ## Testing Failure Scenarios
 
 ### Crash Recovery
@@ -195,6 +187,7 @@ curl http://localhost:3000/status
    ```
 4. Copy the promise ID from the logs
 5. Make a decision using the promise ID:
+
    ```bash
    # Skip this node (move to next)
    curl -X POST http://localhost:3000/skip/<promise-id>
@@ -217,25 +210,24 @@ curl http://localhost:3000/status
 2. The default eviction timeout is 1 minute
 3. If it times out, the workflow blocks for human decision
 
----
-
 ## API Reference
 
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/health` | GET | Health check |
-| `/status` | GET | Get current operation status (queries Resonate) |
-| `/status/:operationId` | GET | Get specific operation status by ID |
-| `/drain` | POST | Start drain operation |
-| `/decision` | POST | Make human decision (JSON body: `{decision, promiseId}`) |
-| `/skip/:promiseId` | POST | Skip a blocked node |
-| `/abort/:promiseId` | POST | Abort current operation |
-| `/force/:promiseId` | POST | Force drain blocked node |
-| `/retry/:promiseId` | POST | Retry drain on blocked node |
+| Endpoint               | Method | Description                                              |
+| ---------------------- | ------ | -------------------------------------------------------- |
+| `/health`              | GET    | Health check                                             |
+| `/status`              | GET    | Get current operation status (queries Resonate)          |
+| `/status/:operationId` | GET    | Get specific operation status by ID                      |
+| `/drain`               | POST   | Start drain operation                                    |
+| `/decision`            | POST   | Make human decision (JSON body: `{decision, promiseId}`) |
+| `/skip/:promiseId`     | POST   | Skip a blocked node                                      |
+| `/abort/:promiseId`    | POST   | Abort current operation                                  |
+| `/force/:promiseId`    | POST   | Force drain blocked node                                 |
+| `/retry/:promiseId`    | POST   | Retry drain on blocked node                              |
 
 **Note:** Get the `promiseId` from the worker logs when the workflow blocks for human input.
 
 **Example:**
+
 ```bash
 # Get current operation status
 curl http://localhost:3000/status
@@ -244,26 +236,24 @@ curl http://localhost:3000/status
 curl http://localhost:3000/status/drain-1234567890
 ```
 
----
-
 ## Key Resonate Patterns Used
 
 ### 1. Checkpointed Operations (`ctx.run`)
 
 ```typescript
 // Each step is durably recorded
-const nodes = yield* ctx.run(getWorkerNodes);
-const result = yield* ctx.run(drainSingleNode, node, options);
+const nodes = yield * ctx.run(getWorkerNodes);
+const result = yield * ctx.run(drainSingleNode, node, options);
 ```
 
 ### 2. Human-in-the-Loop (`ctx.promise`)
 
 ```typescript
 // Create a blocking promise that waits for human input
-const decision = yield* ctx.promise<HumanDecision>({});
+const decision = yield * ctx.promise<HumanDecision>({});
 
 // Workflow pauses here until promise is resolved via HTTP API
-const choice = yield* decision;
+const choice = yield * decision;
 ```
 
 ### 3. Worker/Gateway Separation
@@ -272,23 +262,17 @@ const choice = yield* decision;
 - **Gateway**: HTTP API for triggering workflows and resolving promises
 - **State**: Lives in Resonate server, not in worker/gateway memory (survives crashes)
 
----
-
 ## Cleanup
 
 ```bash
 ./scripts/cleanup.sh
 ```
 
----
-
 ## Learn More
 
 - [Resonate Documentation](https://docs.resonatehq.io)
 - [Human-in-the-Loop Pattern](https://docs.resonatehq.io/get-started/examples/human-in-the-loop)
 - [TypeScript SDK Reference](https://docs.resonatehq.io/develop/typescript)
-
----
 
 ## Related Examples
 
