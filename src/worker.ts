@@ -25,9 +25,6 @@ const resonate = new Resonate({
   url: process.env.RESONATE_URL || "http://localhost:8001",
 });
 
-// Store for tracking current operation (for gateway status queries)
-let currentOperation: DrainOperationResult | null = null;
-
 /**
  * Main drain workflow - orchestrates draining multiple nodes
  *
@@ -72,19 +69,9 @@ function* drainAllNodes(
     };
   }
 
-  // Update current operation status
-  currentOperation = {
-    operationId,
-    status: "in_progress",
-    startedAt,
-    nodes: results,
-    currentNode: nodes[0].name,
-  };
-
   // Step 2: Drain each node (each drain is checkpointed)
   for (const node of nodes) {
     console.log(`\n[Drain] === Draining node: ${node.name} ===`);
-    currentOperation.currentNode = node.name;
 
     // Drain single node (checkpointed operation)
     const result: NodeDrainResult = yield* ctx.run(
@@ -101,8 +88,6 @@ function* drainAllNodes(
 
       // Create a blocking promise for human decision
       const decisionPromise = yield* ctx.promise<HumanDecision>({});
-      currentOperation.status = "blocked";
-      currentOperation.blockingPromiseId = decisionPromise.id;
 
       console.log(`[Drain] Promise ID for decision: ${decisionPromise.id}`);
       console.log(`[Drain] Resolve with: skip, retry, abort, or force`);
@@ -110,9 +95,6 @@ function* drainAllNodes(
       // Wait for human to resolve the promise
       const decision: HumanDecision = yield* decisionPromise;
       console.log(`[Drain] Human decision: ${decision}`);
-
-      currentOperation.status = "in_progress";
-      currentOperation.blockingPromiseId = undefined;
 
       switch (decision) {
         case "abort":
@@ -151,9 +133,6 @@ function* drainAllNodes(
           break;
       }
     }
-
-    // Update results in current operation
-    currentOperation.nodes = [...results];
   }
 
   console.log(`\n[Drain] === Drain operation complete ===`);
@@ -162,16 +141,13 @@ function* drainAllNodes(
     results.map((r) => `${r.node}: ${r.success ? "OK" : "FAILED"}`)
   );
 
-  const finalResult: DrainOperationResult = {
+  return {
     operationId,
     status: results.every((r) => r.success) ? "completed" : "failed",
     startedAt,
     completedAt: new Date().toISOString(),
     nodes: results,
   };
-
-  currentOperation = finalResult;
-  return finalResult;
 }
 
 /**
@@ -295,13 +271,6 @@ async function drainSingleNode(
 
 // Register the workflow
 resonate.register("drainAllNodes", drainAllNodes);
-
-/**
- * Get the current operation status
- */
-export function getCurrentOperation(): DrainOperationResult | null {
-  return currentOperation;
-}
 
 /**
  * Start the worker

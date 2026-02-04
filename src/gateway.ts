@@ -37,15 +37,8 @@ const defaultOptions: DrainOptions = {
   gracePeriod: 30,
 };
 
-// In-memory tracking of operations
-interface OperationState {
-  operationId: string;
-  status: "pending" | "in_progress" | "blocked" | "completed" | "failed";
-  blockingPromiseId?: string;
-  startedAt: string;
-}
-
-let currentOperation: OperationState | null = null;
+// Track active operation ID (query Resonate for actual state)
+let currentOperationId: string | null = null;
 
 /**
  * GET /health
@@ -57,11 +50,11 @@ app.get("/health", (_req, res) => {
 
 /**
  * GET /status
- * Get current drain operation status
+ * Get current drain operation status by querying Resonate
  */
 app.get("/status", async (_req, res) => {
   try {
-    if (!currentOperation) {
+    if (!currentOperationId) {
       res.json({
         status: "idle",
         completedNodes: [],
@@ -71,14 +64,39 @@ app.get("/status", async (_req, res) => {
       return;
     }
 
-    // Query Resonate for promise state if we have a blocking promise
-    let blockingPromiseId = currentOperation.blockingPromiseId;
+    // Query Resonate for the actual promise state
+    const promise = await resonate.promises.get(currentOperationId);
+
+    if (!promise) {
+      res.json({
+        status: "idle",
+        operationId: currentOperationId,
+        completedNodes: [],
+        pendingNodes: [],
+        results: [],
+      } as StatusResponse);
+      return;
+    }
+
+    // Map Resonate promise state to our status
+    let status: "pending" | "in_progress" | "blocked" | "completed" | "failed";
+
+    if (promise.completed) {
+      status = promise.value ? "completed" : "failed";
+    } else {
+      // Check if there's a child promise that's pending (indicates human-in-the-loop)
+      // For now, just report as in_progress
+      // TODO: Could search for pending child promises to detect "blocked" state
+      status = "in_progress";
+    }
 
     res.json({
-      operationId: currentOperation.operationId,
-      status: currentOperation.status,
-      blockingPromiseId,
-      startedAt: currentOperation.startedAt,
+      operationId: currentOperationId,
+      status,
+      startedAt: new Date(promise.createdOn || 0).toISOString(),
+      completedAt: promise.completedOn
+        ? new Date(promise.completedOn).toISOString()
+        : undefined,
       completedNodes: [],
       pendingNodes: [],
       results: [],
@@ -95,12 +113,16 @@ app.get("/status", async (_req, res) => {
  */
 app.post("/drain", async (req, res) => {
   try {
-    if (currentOperation && currentOperation.status === "in_progress") {
-      res.status(409).json({
-        error: "A drain operation is already in progress",
-        operationId: currentOperation.operationId,
-      });
-      return;
+    // Check if there's an active operation by querying Resonate
+    if (currentOperationId) {
+      const existing = await resonate.promises.get(currentOperationId);
+      if (existing && !existing.completed) {
+        res.status(409).json({
+          error: "A drain operation is already in progress",
+          operationId: currentOperationId,
+        });
+        return;
+      }
     }
 
     const body = req.body as StartDrainRequest;
@@ -110,12 +132,7 @@ app.post("/drain", async (req, res) => {
     };
 
     const operationId = `drain-${Date.now()}`;
-
-    currentOperation = {
-      operationId,
-      status: "in_progress",
-      startedAt: new Date().toISOString(),
-    };
+    currentOperationId = operationId;
 
     console.log(`[Gateway] Starting drain operation: ${operationId}`);
 
@@ -131,15 +148,9 @@ app.post("/drain", async (req, res) => {
       )
       .then((result) => {
         console.log(`[Gateway] Drain operation completed:`, result);
-        if (currentOperation?.operationId === operationId) {
-          currentOperation.status = "completed";
-        }
       })
       .catch((error) => {
         console.error(`[Gateway] Drain operation failed:`, error);
-        if (currentOperation?.operationId === operationId) {
-          currentOperation.status = "failed";
-        }
       });
 
     res.status(202).json({
@@ -159,6 +170,8 @@ app.post("/drain", async (req, res) => {
  * Make a human decision for a blocked drain operation
  *
  * Body: { "decision": "skip" | "retry" | "abort" | "force", "promiseId": "..." }
+ *
+ * Note: Get the promiseId from the worker logs when it blocks
  */
 app.post("/decision", async (req, res) => {
   try {
@@ -191,11 +204,6 @@ app.post("/decision", async (req, res) => {
     );
     await resonate.promises.resolve(promiseId, { data });
 
-    if (currentOperation) {
-      currentOperation.status = "in_progress";
-      currentOperation.blockingPromiseId = undefined;
-    }
-
     res.json({
       message: "Decision recorded",
       decision,
@@ -209,30 +217,20 @@ app.post("/decision", async (req, res) => {
 });
 
 /**
- * POST /skip/:nodeName
+ * POST /skip/:promiseId
  * Convenience endpoint to skip a blocked node
  */
-app.post("/skip/:nodeName", async (req, res) => {
+app.post("/skip/:promiseId", async (req, res) => {
   try {
-    if (!currentOperation?.blockingPromiseId) {
-      res.status(400).json({
-        error: "No blocked operation to skip",
-      });
-      return;
-    }
-
-    const promiseId = currentOperation.blockingPromiseId;
+    const promiseId = req.params.promiseId;
     console.log(`[Gateway] Skipping node via promise ${promiseId}`);
 
     const data = Buffer.from(JSON.stringify("skip"), "utf8").toString("base64");
     await resonate.promises.resolve(promiseId, { data });
 
-    currentOperation.status = "in_progress";
-    currentOperation.blockingPromiseId = undefined;
-
     res.json({
       message: "Node skipped",
-      nodeName: req.params.nodeName,
+      promiseId,
     });
   } catch (error) {
     const err = error as Error;
@@ -241,29 +239,20 @@ app.post("/skip/:nodeName", async (req, res) => {
 });
 
 /**
- * POST /abort
+ * POST /abort/:promiseId
  * Abort the current drain operation
  */
-app.post("/abort", async (req, res) => {
+app.post("/abort/:promiseId", async (req, res) => {
   try {
-    if (!currentOperation?.blockingPromiseId) {
-      res.status(400).json({
-        error: "No blocked operation to abort",
-      });
-      return;
-    }
-
-    const promiseId = currentOperation.blockingPromiseId;
+    const promiseId = req.params.promiseId;
     console.log(`[Gateway] Aborting operation via promise ${promiseId}`);
 
     const data = Buffer.from(JSON.stringify("abort"), "utf8").toString("base64");
     await resonate.promises.resolve(promiseId, { data });
 
-    currentOperation.status = "failed";
-    currentOperation.blockingPromiseId = undefined;
-
     res.json({
       message: "Operation aborted",
+      promiseId,
     });
   } catch (error) {
     const err = error as Error;
@@ -272,29 +261,20 @@ app.post("/abort", async (req, res) => {
 });
 
 /**
- * POST /force
+ * POST /force/:promiseId
  * Force drain the blocked node
  */
-app.post("/force", async (req, res) => {
+app.post("/force/:promiseId", async (req, res) => {
   try {
-    if (!currentOperation?.blockingPromiseId) {
-      res.status(400).json({
-        error: "No blocked operation to force",
-      });
-      return;
-    }
-
-    const promiseId = currentOperation.blockingPromiseId;
+    const promiseId = req.params.promiseId;
     console.log(`[Gateway] Force draining via promise ${promiseId}`);
 
     const data = Buffer.from(JSON.stringify("force"), "utf8").toString("base64");
     await resonate.promises.resolve(promiseId, { data });
 
-    currentOperation.status = "in_progress";
-    currentOperation.blockingPromiseId = undefined;
-
     res.json({
       message: "Force drain initiated",
+      promiseId,
     });
   } catch (error) {
     const err = error as Error;
@@ -303,29 +283,20 @@ app.post("/force", async (req, res) => {
 });
 
 /**
- * POST /retry
+ * POST /retry/:promiseId
  * Retry draining the blocked node
  */
-app.post("/retry", async (req, res) => {
+app.post("/retry/:promiseId", async (req, res) => {
   try {
-    if (!currentOperation?.blockingPromiseId) {
-      res.status(400).json({
-        error: "No blocked operation to retry",
-      });
-      return;
-    }
-
-    const promiseId = currentOperation.blockingPromiseId;
+    const promiseId = req.params.promiseId;
     console.log(`[Gateway] Retrying drain via promise ${promiseId}`);
 
     const data = Buffer.from(JSON.stringify("retry"), "utf8").toString("base64");
     await resonate.promises.resolve(promiseId, { data });
 
-    currentOperation.status = "in_progress";
-    currentOperation.blockingPromiseId = undefined;
-
     res.json({
       message: "Retry initiated",
+      promiseId,
     });
   } catch (error) {
     const err = error as Error;
@@ -335,11 +306,11 @@ app.post("/retry", async (req, res) => {
 
 /**
  * DELETE /operation
- * Clear the current operation state (for testing)
+ * Clear the current operation ID tracking (for testing)
  */
 app.delete("/operation", (_req, res) => {
-  currentOperation = null;
-  res.json({ message: "Operation state cleared" });
+  currentOperationId = null;
+  res.json({ message: "Operation ID cleared" });
 });
 
 // Start server
@@ -350,13 +321,14 @@ app.listen(PORT, () => {
   console.log(`HTTP server listening on port ${PORT}`);
   console.log(`Resonate URL: ${process.env.RESONATE_URL || "http://localhost:8001"}`);
   console.log("\nEndpoints:");
-  console.log("  GET  /health        - Health check");
-  console.log("  GET  /status        - Get current operation status");
-  console.log("  POST /drain         - Start drain operation");
-  console.log("  POST /decision      - Make human decision (skip/retry/abort/force)");
-  console.log("  POST /skip/:node    - Skip a blocked node");
-  console.log("  POST /abort         - Abort current operation");
-  console.log("  POST /force         - Force drain blocked node");
-  console.log("  POST /retry         - Retry blocked node");
+  console.log("  GET  /health            - Health check");
+  console.log("  GET  /status            - Get current operation status");
+  console.log("  POST /drain             - Start drain operation");
+  console.log("  POST /decision          - Make human decision (body: {decision, promiseId})");
+  console.log("  POST /skip/:promiseId   - Skip a blocked node");
+  console.log("  POST /abort/:promiseId  - Abort current operation");
+  console.log("  POST /force/:promiseId  - Force drain blocked node");
+  console.log("  POST /retry/:promiseId  - Retry blocked node");
+  console.log("\nNote: Get promiseId from worker logs when workflow blocks");
   console.log("=".repeat(60));
 });

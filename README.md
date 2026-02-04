@@ -188,18 +188,25 @@ curl http://localhost:3000/status
 
 1. The `critical-app` has a PDB that blocks all evictions
 2. When the drain reaches this app, the workflow pauses
-3. Check status: `curl http://localhost:3000/status`
-4. You'll see `"status": "blocked"` and a `blockingPromiseId`
-5. Make a decision:
+3. Watch the worker logs - you'll see:
+   ```
+   [Drain] Promise ID for decision: <promise-id>
+   [Drain] Resolve with: skip, retry, abort, or force
+   ```
+4. Copy the promise ID from the logs
+5. Make a decision using the promise ID:
    ```bash
    # Skip this node
-   curl -X POST http://localhost:3000/skip/drain-demo-worker
+   curl -X POST http://localhost:3000/skip/<promise-id>
 
    # Or force drain (bypasses PDB)
-   curl -X POST http://localhost:3000/force
+   curl -X POST http://localhost:3000/force/<promise-id>
 
    # Or abort the operation
-   curl -X POST http://localhost:3000/abort
+   curl -X POST http://localhost:3000/abort/<promise-id>
+
+   # Or retry the drain
+   curl -X POST http://localhost:3000/retry/<promise-id>
    ```
 
 ### Timeout Handling
@@ -215,13 +222,15 @@ curl http://localhost:3000/status
 | Endpoint | Method | Description |
 |----------|--------|-------------|
 | `/health` | GET | Health check |
-| `/status` | GET | Get current operation status |
+| `/status` | GET | Get current operation status (queries Resonate) |
 | `/drain` | POST | Start drain operation |
 | `/decision` | POST | Make human decision (JSON body: `{decision, promiseId}`) |
-| `/skip/:node` | POST | Skip a blocked node |
-| `/abort` | POST | Abort current operation |
-| `/force` | POST | Force drain blocked node |
-| `/retry` | POST | Retry drain on blocked node |
+| `/skip/:promiseId` | POST | Skip a blocked node |
+| `/abort/:promiseId` | POST | Abort current operation |
+| `/force/:promiseId` | POST | Force drain blocked node |
+| `/retry/:promiseId` | POST | Retry drain on blocked node |
+
+**Note:** Get the `promiseId` from the worker logs when the workflow blocks for human input.
 
 ---
 
@@ -247,8 +256,9 @@ const choice = yield* decision;
 
 ### 3. Worker/Gateway Separation
 
-- **Worker**: Runs the durable workflows, connects to Resonate server
+- **Worker**: Runs the durable workflows (stateless - just executes functions)
 - **Gateway**: HTTP API for triggering workflows and resolving promises
+- **State**: Lives in Resonate server, not in worker/gateway memory (survives crashes)
 
 ---
 

@@ -10,7 +10,6 @@ const kc = new k8s.KubeConfig();
 kc.loadFromDefault();
 
 const coreApi = kc.makeApiClient(k8s.CoreV1Api);
-const policyApi = kc.makeApiClient(k8s.PolicyV1Api);
 
 /**
  * Get all worker nodes (excluding control plane)
@@ -268,42 +267,6 @@ export async function waitForNodeEmpty(
   }
 
   return false; // Timeout
-}
-
-/**
- * Check if a pod is protected by a PDB
- */
-export async function getPDBsForPod(
-  podName: string,
-  namespace: string
-): Promise<string[]> {
-  try {
-    // Get the pod to check its labels
-    const podResponse = await coreApi.readNamespacedPod({ name: podName, namespace });
-    const podLabels = podResponse.metadata?.labels || {};
-
-    // List all PDBs in the namespace
-    const pdbResponse = await policyApi.listNamespacedPodDisruptionBudget({ namespace });
-
-    const matchingPDBs: string[] = [];
-
-    for (const pdb of pdbResponse.items) {
-      const selector = pdb.spec?.selector?.matchLabels || {};
-
-      // Check if pod labels match PDB selector
-      const matches = Object.entries(selector).every(
-        ([key, value]) => podLabels[key] === value
-      );
-
-      if (matches) {
-        matchingPDBs.push(pdb.metadata?.name || "unknown");
-      }
-    }
-
-    return matchingPDBs;
-  } catch {
-    return [];
-  }
 }
 
 /**
