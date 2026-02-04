@@ -49,12 +49,13 @@ app.get("/health", (_req, res) => {
 });
 
 /**
- * GET /status
- * Get current drain operation status by querying Resonate
+ * GET /status or GET /status/:operationId
+ * Get drain operation status by querying Resonate
  */
-app.get("/status", async (_req, res) => {
+app.get("/status/:operationId?", async (req, res) => {
+  const operationId = req.params.operationId || currentOperationId;
   try {
-    if (!currentOperationId) {
+    if (!operationId) {
       res.json({
         status: "idle",
         completedNodes: [],
@@ -65,12 +66,12 @@ app.get("/status", async (_req, res) => {
     }
 
     // Query Resonate for the actual promise state
-    const promise = await resonate.promises.get(currentOperationId);
+    const promise = await resonate.promises.get(operationId);
 
     if (!promise) {
       res.json({
         status: "idle",
-        operationId: currentOperationId,
+        operationId: operationId,
         completedNodes: [],
         pendingNodes: [],
         results: [],
@@ -80,26 +81,35 @@ app.get("/status", async (_req, res) => {
 
     // Map Resonate promise state to our status
     let status: "pending" | "in_progress" | "blocked" | "completed" | "failed";
+    let result: any = null;
 
     if (promise.completed) {
-      status = promise.value ? "completed" : "failed";
+      // Decode the result value
+      if (promise.value) {
+        try {
+          const decoded = Buffer.from(promise.value, "base64").toString("utf8");
+          result = JSON.parse(decoded);
+          status = result.status || "completed";
+        } catch {
+          status = "completed";
+        }
+      } else {
+        status = "failed";
+      }
     } else {
-      // Check if there's a child promise that's pending (indicates human-in-the-loop)
-      // For now, just report as in_progress
-      // TODO: Could search for pending child promises to detect "blocked" state
       status = "in_progress";
     }
 
     res.json({
-      operationId: currentOperationId,
+      operationId: operationId,
       status,
       startedAt: new Date(promise.createdOn || 0).toISOString(),
       completedAt: promise.completedOn
         ? new Date(promise.completedOn).toISOString()
         : undefined,
-      completedNodes: [],
-      pendingNodes: [],
-      results: [],
+      completedNodes: result?.nodes?.filter((n: any) => n.success).map((n: any) => n.node) || [],
+      pendingNodes: result?.nodes?.filter((n: any) => !n.success).map((n: any) => n.node) || [],
+      results: result?.nodes || [],
     } as StatusResponse);
   } catch (error) {
     const err = error as Error;
@@ -321,14 +331,15 @@ app.listen(PORT, () => {
   console.log(`HTTP server listening on port ${PORT}`);
   console.log(`Resonate URL: ${process.env.RESONATE_URL || "http://localhost:8001"}`);
   console.log("\nEndpoints:");
-  console.log("  GET  /health            - Health check");
-  console.log("  GET  /status            - Get current operation status");
-  console.log("  POST /drain             - Start drain operation");
-  console.log("  POST /decision          - Make human decision (body: {decision, promiseId})");
-  console.log("  POST /skip/:promiseId   - Skip a blocked node");
-  console.log("  POST /abort/:promiseId  - Abort current operation");
-  console.log("  POST /force/:promiseId  - Force drain blocked node");
-  console.log("  POST /retry/:promiseId  - Retry blocked node");
+  console.log("  GET  /health                - Health check");
+  console.log("  GET  /status                - Get current operation status");
+  console.log("  GET  /status/:operationId   - Get specific operation status");
+  console.log("  POST /drain                 - Start drain operation");
+  console.log("  POST /decision              - Make human decision (body: {decision, promiseId})");
+  console.log("  POST /skip/:promiseId       - Skip a blocked node");
+  console.log("  POST /abort/:promiseId      - Abort current operation");
+  console.log("  POST /force/:promiseId      - Force drain blocked node");
+  console.log("  POST /retry/:promiseId      - Retry blocked node");
   console.log("\nNote: Get promiseId from worker logs when workflow blocks");
   console.log("=".repeat(60));
 });

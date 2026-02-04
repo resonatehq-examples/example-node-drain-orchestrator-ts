@@ -223,6 +223,7 @@ curl http://localhost:3000/status
 |----------|--------|-------------|
 | `/health` | GET | Health check |
 | `/status` | GET | Get current operation status (queries Resonate) |
+| `/status/:operationId` | GET | Get specific operation status by ID |
 | `/drain` | POST | Start drain operation |
 | `/decision` | POST | Make human decision (JSON body: `{decision, promiseId}`) |
 | `/skip/:promiseId` | POST | Skip a blocked node |
@@ -231,6 +232,15 @@ curl http://localhost:3000/status
 | `/retry/:promiseId` | POST | Retry drain on blocked node |
 
 **Note:** Get the `promiseId` from the worker logs when the workflow blocks for human input.
+
+**Example:**
+```bash
+# Get current operation status
+curl http://localhost:3000/status
+
+# Get specific operation status
+curl http://localhost:3000/status/drain-1234567890
+```
 
 ---
 
