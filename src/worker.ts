@@ -17,6 +17,7 @@ import type {
   DrainOperationResult,
   PodInfo,
   HumanDecision,
+  NodeInfo,
   DEFAULT_DRAIN_OPTIONS,
 } from "./types.js";
 
@@ -24,6 +25,29 @@ import type {
 const resonate = new Resonate({
   url: process.env.RESONATE_URL || "http://localhost:8001",
 });
+
+/**
+ * Get nodes to drain based on selector (or all worker nodes)
+ */
+async function getNodes(
+  ctx: Context,
+  nodeSelector?: Record<string, string>
+): Promise<NodeInfo[]> {
+  try {
+    console.log("[getNodes] Fetching nodes from Kubernetes...");
+    if (nodeSelector && Object.keys(nodeSelector).length > 0) {
+      const selected = await k8s.getNodesBySelector(nodeSelector);
+      console.log(`[getNodes] Got ${selected?.length || 0} nodes from selector`);
+      return selected.filter((n) => !n.isControlPlane);
+    }
+    const nodes = await k8s.getWorkerNodes();
+    console.log(`[getNodes] Got ${nodes?.length || 0} worker nodes`);
+    return nodes;
+  } catch (error) {
+    console.error("[getNodes] Error fetching nodes:", error);
+    throw error;
+  }
+}
 
 /**
  * Main drain workflow - orchestrates draining multiple nodes
@@ -46,13 +70,7 @@ function* drainAllNodes(
   const results: NodeDrainResult[] = [];
 
   // Step 1: Get nodes to drain (checkpointed)
-  const nodes = yield* ctx.run(async () => {
-    if (nodeSelector && Object.keys(nodeSelector).length > 0) {
-      const selected = await k8s.getNodesBySelector(nodeSelector);
-      return selected.filter((n) => !n.isControlPlane);
-    }
-    return await k8s.getWorkerNodes();
-  });
+  const nodes = yield* ctx.run(getNodes, nodeSelector);
 
   console.log(
     `[Drain] Found ${nodes.length} worker nodes to drain:`,

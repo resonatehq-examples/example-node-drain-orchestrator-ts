@@ -16,6 +16,11 @@ const coreApi = kc.makeApiClient(k8s.CoreV1Api);
  */
 export async function getWorkerNodes(): Promise<NodeInfo[]> {
   const response = await coreApi.listNode();
+  
+  if (!response || !response.items) {
+    throw new Error("Failed to list nodes: API returned no items");
+  }
+  
   const nodes = response.items;
 
   return nodes
