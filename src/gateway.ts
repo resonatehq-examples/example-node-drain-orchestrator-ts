@@ -83,18 +83,23 @@ app.get("/status/:operationId?", async (req, res) => {
     let status: "pending" | "in_progress" | "blocked" | "completed" | "failed";
     let result: any = null;
 
-    if (promise.completed) {
-      // Decode the result value
-      if (promise.value) {
+    const promiseState = (promise as any).state;
+    const isCompleted = promiseState === "resolved" || promiseState === "rejected";
+
+    if (isCompleted) {
+      // Decode the result value (it's at promise.value.data)
+      const base64Data = (promise as any).value?.data;
+      if (base64Data) {
         try {
-          const decoded = Buffer.from(promise.value, "base64").toString("utf8");
+          const decoded = Buffer.from(base64Data, "base64").toString("utf8");
           result = JSON.parse(decoded);
           status = result.status || "completed";
-        } catch {
-          status = "completed";
+        } catch (error) {
+          console.error("[Gateway] Failed to decode result:", error);
+          status = promiseState === "rejected" ? "failed" : "completed";
         }
       } else {
-        status = "failed";
+        status = promiseState === "rejected" ? "failed" : "completed";
       }
     } else {
       status = "in_progress";
@@ -103,10 +108,8 @@ app.get("/status/:operationId?", async (req, res) => {
     res.json({
       operationId: operationId,
       status,
-      startedAt: new Date(promise.createdOn || 0).toISOString(),
-      completedAt: promise.completedOn
-        ? new Date(promise.completedOn).toISOString()
-        : undefined,
+      startedAt: result?.startedAt || new Date((promise as any).createdOn || 0).toISOString(),
+      completedAt: result?.completedAt || (isCompleted ? new Date((promise as any).completedOn || Date.now()).toISOString() : undefined),
       completedNodes: result?.nodes?.filter((n: any) => n.success).map((n: any) => n.node) || [],
       pendingNodes: result?.nodes?.filter((n: any) => !n.success).map((n: any) => n.node) || [],
       results: result?.nodes || [],
@@ -126,7 +129,8 @@ app.post("/drain", async (req, res) => {
     // Check if there's an active operation by querying Resonate
     if (currentOperationId) {
       const existing = await resonate.promises.get(currentOperationId);
-      if (existing && !existing.completed) {
+      const existingState = (existing as any)?.state;
+      if (existing && existingState !== "resolved" && existingState !== "rejected") {
         res.status(409).json({
           error: "A drain operation is already in progress",
           operationId: currentOperationId,
@@ -146,22 +150,15 @@ app.post("/drain", async (req, res) => {
 
     console.log(`[Gateway] Starting drain operation: ${operationId}`);
 
-    // Trigger the workflow via RPC (non-blocking)
-    resonate
-      .rpc(
-        operationId,
-        "drainAllNodes",
-        operationId,
-        options,
-        body.nodeSelector,
-        resonate.options({ target: "poll://any@default" })
-      )
-      .then((result) => {
-        console.log(`[Gateway] Drain operation completed:`, result);
-      })
-      .catch((error) => {
-        console.error(`[Gateway] Drain operation failed:`, error);
-      });
+    // Trigger the workflow via RPC (fire and forget - status lives in Resonate)
+    resonate.rpc(
+      operationId,
+      "drainAllNodes",
+      operationId,
+      options,
+      body.nodeSelector,
+      resonate.options({ target: "poll://any@default" })
+    );
 
     res.status(202).json({
       message: "Drain operation started",
