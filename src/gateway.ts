@@ -217,7 +217,7 @@ app.post("/decision", async (req, res) => {
     const data = Buffer.from(JSON.stringify(decision), "utf8").toString(
       "base64"
     );
-    await resonate.promises.resolve(promiseId, { data });
+    await resonate.promises.settle(promiseId, "resolved", { data });
 
     res.json({
       message: "Decision recorded",
@@ -241,7 +241,7 @@ app.post("/skip/:promiseId", async (req, res) => {
     console.log(`[Gateway] Skipping node via promise ${promiseId}`);
 
     const data = Buffer.from(JSON.stringify("skip"), "utf8").toString("base64");
-    await resonate.promises.resolve(promiseId, { data });
+    await resonate.promises.settle(promiseId, "resolved", { data });
 
     res.json({
       message: "Node skipped",
@@ -263,7 +263,7 @@ app.post("/abort/:promiseId", async (req, res) => {
     console.log(`[Gateway] Aborting operation via promise ${promiseId}`);
 
     const data = Buffer.from(JSON.stringify("abort"), "utf8").toString("base64");
-    await resonate.promises.resolve(promiseId, { data });
+    await resonate.promises.settle(promiseId, "resolved", { data });
 
     res.json({
       message: "Operation aborted",
@@ -285,7 +285,7 @@ app.post("/force/:promiseId", async (req, res) => {
     console.log(`[Gateway] Force draining via promise ${promiseId}`);
 
     const data = Buffer.from(JSON.stringify("force"), "utf8").toString("base64");
-    await resonate.promises.resolve(promiseId, { data });
+    await resonate.promises.settle(promiseId, "resolved", { data });
 
     res.json({
       message: "Force drain initiated",
@@ -307,7 +307,7 @@ app.post("/retry/:promiseId", async (req, res) => {
     console.log(`[Gateway] Retrying drain via promise ${promiseId}`);
 
     const data = Buffer.from(JSON.stringify("retry"), "utf8").toString("base64");
-    await resonate.promises.resolve(promiseId, { data });
+    await resonate.promises.settle(promiseId, "resolved", { data });
 
     res.json({
       message: "Retry initiated",
