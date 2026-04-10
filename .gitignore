@@ -28,3 +28,5 @@ logs/
 
 # TypeScript cache
 *.tsbuildinfo
+
+package-lock.json

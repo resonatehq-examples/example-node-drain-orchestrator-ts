@@ -15,24 +15,10 @@ const coreApi = kc.makeApiClient(k8s.CoreV1Api);
  * Get all worker nodes (excluding control plane)
  */
 export async function getWorkerNodes(): Promise<NodeInfo[]> {
-  const response = await coreApi.listNode();
-  
-  console.log("[k8s] Response type:", typeof response);
-  console.log("[k8s] Response keys:", Object.keys(response || {}));
-  console.log("[k8s] Has .body?", !!response?.body);
-  console.log("[k8s] Has .items?", !!response?.items);
-  console.log("[k8s] Has .body.items?", !!(response as any)?.body?.items);
-  
-  // Try both .items and .body.items (API version difference)
-  const items = response?.items || (response as any)?.body?.items;
-  
-  if (!items) {
-    throw new Error("Failed to list nodes: API returned no items");
-  }
-  
-  const nodes = items;
+  const response = await coreApi.listNode() as any;
+  const items: k8s.V1Node[] = response?.items ?? response?.body?.items ?? [];
 
-  return nodes
+  return items
     .filter((node) => {
       // Exclude control plane nodes
       const labels = node.metadata?.labels || {};
@@ -66,11 +52,11 @@ export async function getNodesBySelector(
     undefined, // _continue
     undefined, // fieldSelector
     labelSelector
-  );
+  ) as any;
 
-  const items = (response as any)?.body?.items || response?.items || [];
-  
-  return items.map((node: any) => {
+  const items: k8s.V1Node[] = response?.items ?? response?.body?.items ?? [];
+
+  return items.map((node) => {
     const labels = node.metadata?.labels || {};
     const isControlPlane =
       labels["node-role.kubernetes.io/control-plane"] !== undefined ||
@@ -149,9 +135,9 @@ export async function getPodsOnNode(
     undefined, // allowWatchBookmarks
     undefined, // _continue
     `spec.nodeName=${nodeName}` // fieldSelector
-  );
+  ) as any;
 
-  const items = (response as any)?.body?.items || response?.items || [];
+  const items: k8s.V1Pod[] = response?.items ?? response?.body?.items ?? [];
   const pods: PodInfo[] = [];
 
   for (const pod of items) {
