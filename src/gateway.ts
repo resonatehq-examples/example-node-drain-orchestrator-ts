@@ -22,9 +22,17 @@ app.use(express.json());
 
 const PORT = parseInt(process.env.GATEWAY_PORT || "3000");
 
-// Initialize Resonate client
+// Initialize Resonate client.
+//
+// The gateway only *creates* and *resolves* promises (via rpc / promises.get /
+// promises.resolve) — it never runs a registered function. It must therefore use
+// a distinct group from the worker. If it shared the worker's default group, the
+// server would round-robin workflow task dispatches to the gateway too, and the
+// gateway would drop them with "Function 'drainAllNodes' is not registered",
+// intermittently stalling the workflow.
 const resonate = new Resonate({
   url: process.env.RESONATE_URL || "http://localhost:8001",
+  group: "drain-gateway",
 });
 
 // Default drain options
@@ -217,7 +225,7 @@ app.post("/decision", async (req, res) => {
     const data = Buffer.from(JSON.stringify(decision), "utf8").toString(
       "base64"
     );
-    await resonate.promises.settle(promiseId, "resolved", { data });
+    await resonate.promises.resolve(promiseId, { data });
 
     res.json({
       message: "Decision recorded",
@@ -241,7 +249,7 @@ app.post("/skip/:promiseId", async (req, res) => {
     console.log(`[Gateway] Skipping node via promise ${promiseId}`);
 
     const data = Buffer.from(JSON.stringify("skip"), "utf8").toString("base64");
-    await resonate.promises.settle(promiseId, "resolved", { data });
+    await resonate.promises.resolve(promiseId, { data });
 
     res.json({
       message: "Node skipped",
@@ -263,7 +271,7 @@ app.post("/abort/:promiseId", async (req, res) => {
     console.log(`[Gateway] Aborting operation via promise ${promiseId}`);
 
     const data = Buffer.from(JSON.stringify("abort"), "utf8").toString("base64");
-    await resonate.promises.settle(promiseId, "resolved", { data });
+    await resonate.promises.resolve(promiseId, { data });
 
     res.json({
       message: "Operation aborted",
@@ -285,7 +293,7 @@ app.post("/force/:promiseId", async (req, res) => {
     console.log(`[Gateway] Force draining via promise ${promiseId}`);
 
     const data = Buffer.from(JSON.stringify("force"), "utf8").toString("base64");
-    await resonate.promises.settle(promiseId, "resolved", { data });
+    await resonate.promises.resolve(promiseId, { data });
 
     res.json({
       message: "Force drain initiated",
@@ -307,7 +315,7 @@ app.post("/retry/:promiseId", async (req, res) => {
     console.log(`[Gateway] Retrying drain via promise ${promiseId}`);
 
     const data = Buffer.from(JSON.stringify("retry"), "utf8").toString("base64");
-    await resonate.promises.settle(promiseId, "resolved", { data });
+    await resonate.promises.resolve(promiseId, { data });
 
     res.json({
       message: "Retry initiated",
